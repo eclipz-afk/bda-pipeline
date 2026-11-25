@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Keep the synthetic modeling dataset and ignore other local inputs
+/data/*
+!/data/modeling_dataset.parquet
+/artifacts/

@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!requirements.txt
+!config.json
+!dataset.py
+!train.py

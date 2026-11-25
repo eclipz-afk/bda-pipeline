@@ -1,0 +1,28 @@
+{
+  "input_path": "data/modeling_dataset.parquet",
+  "output_dir": "artifacts",
+  "seed": 143,
+  "model_threads": 2,
+  "split": {
+    "train_cutoff": "2025-11-15",
+    "test_cutoff": "2025-12-01",
+    "validation_size": 0.2
+  },
+  "random_forest": {
+    "n_estimators": 160,
+    "max_depth": 14,
+    "min_samples_leaf": 5
+  },
+  "xgboost": {
+    "objective": "binary:logistic",
+    "eval_metric": "logloss",
+    "tree_method": "hist",
+    "n_estimators": 120,
+    "max_depth": 6,
+    "learning_rate": 0.03,
+    "min_child_weight": 1,
+    "subsample": 0.75,
+    "colsample_bytree": 0.7,
+    "reg_lambda": 1.0
+  }
+}
