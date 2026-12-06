@@ -12,3 +12,8 @@ threadpoolctl==3.7.0
 tzdata==2026.6
 xgboost-cpu==3.4.1; sys_platform == "linux" or sys_platform == "win32"
 xgboost==3.4.1; sys_platform != "linux" and sys_platform != "win32"
+dvc==3.67.1
+dvc-gdrive==3.0.1
+duckdb==2.0.1
+zipfile64==0.1.0
+pytest==9.2.0

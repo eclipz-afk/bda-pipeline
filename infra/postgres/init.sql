@@ -25,5 +25,6 @@ CREATE TABLE test_scores (
     prediction smallint NOT NULL CHECK (prediction IN (0, 1))
 );
 
-CREATE ROLE churn_reader LOGIN PASSWORD 'local_reader';
+\getenv reader_password GRAFANA_DB_PASSWORD
+CREATE ROLE churn_reader LOGIN PASSWORD :'reader_password';
 GRANT SELECT ON model_metrics, test_scores TO churn_reader;

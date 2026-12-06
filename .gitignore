@@ -151,6 +151,8 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!/.env.example
 .envrc
 .venv
 env/
@@ -224,7 +226,6 @@ __marimo__/
 
 # DVC discovers pointers by walking the data directory
 /data/*.parquet
-!/data/modeling_dataset.parquet
 /data/*.zip
 /data/.features-*/
 /artifacts/

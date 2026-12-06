@@ -35,11 +35,8 @@ def load_dataset(input_path: Path) -> pd.DataFrame:
 def check_target_window(input_path: Path, target: dict, split: dict) -> dict:
     metadata = pq.read_schema(input_path).metadata or {}
     provenance = json.loads(metadata.get(b"churn_provenance", b"{}"))
-    if target["definition"] == "cdr_inactivity" and target["horizon_days"] == 14 and not provenance:
-        return provenance
-
     if target["definition"] != "dated_churn" or target["horizon_days"] != 30:
-        raise ValueError("Expected the dated 30-day churn target or the legacy Homework07 configuration")
+        raise ValueError("Expected the dated 30-day churn target")
     if provenance.get("target") != target:
         raise ValueError("Parquet target metadata does not match the configured 30-day churn target")
 

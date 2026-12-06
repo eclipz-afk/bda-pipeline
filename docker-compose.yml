@@ -5,7 +5,8 @@ services:
     build: .
     image: bda-churn:local
     environment:
-      PIPELINE_DATABASE_URL: postgresql://churn:local_pipeline@db:5432/churn
+      PIPELINE_DATABASE_URL: postgresql://churn@db:5432/churn
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     depends_on:
       db:
         condition: service_healthy
@@ -18,7 +19,8 @@ services:
     environment:
       POSTGRES_DB: churn
       POSTGRES_USER: churn
-      POSTGRES_PASSWORD: local_pipeline
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Set GRAFANA_DB_PASSWORD in .env}
     healthcheck:
       test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U churn -d churn]
       interval: 3s
@@ -34,6 +36,7 @@ services:
       pipeline:
         condition: service_completed_successfully
     environment:
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Set GRAFANA_DB_PASSWORD in .env}
       GF_AUTH_ANONYMOUS_ENABLED: 'true'
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_AUTH_BASIC_ENABLED: 'false'

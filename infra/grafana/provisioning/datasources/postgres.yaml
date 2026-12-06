@@ -8,7 +8,7 @@ datasources:
     isDefault: true
     editable: false
     secureJsonData:
-      password: local_reader
+      password: $GRAFANA_DB_PASSWORD
     jsonData:
       database: churn
       sslmode: disable

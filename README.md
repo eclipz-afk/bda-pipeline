@@ -1,18 +1,15 @@
 # Прогноз оттока абонентов на 30 дней
 
-Учебный проект для кейса «Ростелеком». Пайплайн оценивает риск ухода абонента по истории CDR, обращениям в поддержку и телеметрии. Обучение и проверка выполнены на синтетических данных TDG уровня SM.
+Пайплайн оценивает риск ухода абонента по истории CDR, обращениям в поддержку и телеметрии. Обучение и проверка выполнены на синтетических данных TDG уровня SM.
 
 Метка `churn` равна 1, если дата ухода из `reference/churn_truth.csv` попадает в интервал `[T, T + 30 дней)`. На дату `T` абонент ещё не ушёл и имеет CDR за предыдущие 30 дней. Дата ухода и постфактум-поле `retention_contact` исключены из признаков.
-
-> [!IMPORTANT]
-> Homework07 использовал прокси-метку 14 дней без CDR. Это другой горизонт и другая целевая переменная по сравнению с 30-дневной задачей курса. Исходные 14 дней сохранены в `config.homework07.json` для воспроизведения практики 6.1 и сверки с ноутбуком. Конфигурация по умолчанию использует датированный уход за 30 дней.
 
 ## Запуск
 
 Установите Python 3.12 и зависимости. Для скачивания витрины нужен доступ к Google Drive remote из `.dvc/config`.
 
 ```bash
-python -m pip install -r requirements.txt -r requirements-data.txt
+python -m pip install -r requirements.txt
 dvc pull
 python train.py --config config.json
 ```
@@ -21,13 +18,21 @@ DVC хранит версию `data/features.parquet`, а Git — указате
 
 ### Docker Compose
 
+При первом запуске создайте локальный `.env` с двумя случайными паролями. Имена переменных перечислены в `.env.example`. Файл `.env` исключён из Git.
+
+```bash
+python -c "from pathlib import Path; from secrets import token_hex; Path('.env').open('x').write('POSTGRES_PASSWORD=' + token_hex(24) + '\nGRAFANA_DB_PASSWORD=' + token_hex(24) + '\n')"
+```
+
 После загрузки витрины запустите три сервиса.
 
 ```bash
 docker compose up --build
 ```
 
-`pipeline` записывает файлы и публикует метрики и скоры в PostgreSQL. `bi` запускает Grafana после успешного завершения обучения. Дашборд доступен на [localhost:3000](http://localhost:3000/d/churn-30d). PostgreSQL хранит данные в томе Compose.
+`pipeline` записывает файлы и публикует метрики и скоры в PostgreSQL. После обучения Grafana читает их под отдельной ролью с правами `SELECT`. Дашборд доступен на [localhost:3000](http://localhost:3000/d/churn-30d). База доступна внутри сети Compose и хранит данные в томе.
+
+При смене паролей в `.env` обновите пароли ролей `churn` и `churn_reader` в существующей базе. `infra/postgres/init.sql` применяется при создании пустого тома.
 
 После первого запуска выполните повтор из другого окна PowerShell. Команды проверяют, что используется тот же каталог артефактов.
 
@@ -43,7 +48,6 @@ $after
 ### CI
 
 ```bash
-python -m pip install -r requirements-test.txt
 python -m pytest -q
 docker compose config --quiet
 docker build -t bda-churn:ci .
@@ -78,4 +82,4 @@ Quality gate пройден. Он требует ROC-AUC ≥ 0,60 и AP ≥ 1,05
 | `artifacts/runs/<hash>/model.joblib` | Модель, обученные преобразования, признаки и порог |
 | `artifacts/runs/<hash>/test_scores.csv` | Фактический отток, скор и прогноз по каждому абоненту на test |
 
-[Схема архитектуры](architecture.md) · [Презентация, 6 слайдов](defense.pptx)
+[Схема архитектуры](architecture.md)

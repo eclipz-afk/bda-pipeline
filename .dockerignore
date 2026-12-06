@@ -2,7 +2,6 @@
 !Dockerfile
 !requirements.txt
 !config.json
-!config.homework07.json
 !dataset.py
 !train.py
 !warehouse.py

@@ -8,6 +8,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
-COPY config.json config.homework07.json dataset.py train.py warehouse.py ./
+COPY config.json dataset.py train.py warehouse.py ./
 
 ENTRYPOINT ["python", "train.py"]
