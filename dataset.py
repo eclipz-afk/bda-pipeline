@@ -1,8 +1,11 @@
+import json
 import logging
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 from sklearn.model_selection import train_test_split
 
 
@@ -27,6 +30,30 @@ def load_dataset(input_path: Path) -> pd.DataFrame:
     df = pd.read_parquet(input_path, engine="pyarrow")
     logger.info("Read %d rows from %s", len(df), input_path)
     return df
+
+
+def check_target_window(input_path: Path, target: dict, split: dict) -> dict:
+    metadata = pq.read_schema(input_path).metadata or {}
+    provenance = json.loads(metadata.get(b"churn_provenance", b"{}"))
+    if target["definition"] == "cdr_inactivity" and target["horizon_days"] == 14 and not provenance:
+        return provenance
+
+    if target["definition"] != "dated_churn" or target["horizon_days"] != 30:
+        raise ValueError("Expected the dated 30-day churn target or the legacy Homework07 configuration")
+    if provenance.get("target") != target:
+        raise ValueError("Parquet target metadata does not match the configured 30-day churn target")
+
+    train_cutoff = date.fromisoformat(split["train_cutoff"])
+    test_cutoff = date.fromisoformat(split["test_cutoff"])
+    horizon = timedelta(days=target["horizon_days"])
+    lookback = timedelta(days=target["lookback_days"])
+    if train_cutoff + horizon > test_cutoff:
+        raise ValueError("Training label window must end on or before the test cutoff")
+    if train_cutoff - lookback < date.fromisoformat(provenance["period_start"]):
+        raise ValueError("The source period does not cover the full training feature window")
+    if test_cutoff + horizon > date.fromisoformat(provenance["period_end_exclusive"]):
+        raise ValueError("The source period does not cover the full test label window")
+    return provenance
 
 
 def prepare_splits(

@@ -1,0 +1,16 @@
+apiVersion: 1
+datasources:
+  - name: PostgreSQL Churn
+    uid: churn-pg
+    type: postgres
+    url: db:5432
+    user: churn_reader
+    isDefault: true
+    editable: false
+    secureJsonData:
+      password: local_reader
+    jsonData:
+      database: churn
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false

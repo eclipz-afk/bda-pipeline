@@ -2,34 +2,33 @@
 
 ```mermaid
 flowchart LR
-    subgraph hw ["Домашние работы · подготовка в Spark"]
-        cdr[CDR]
-        tickets[Tickets]
-        telemetry[Telemetry]
-        clean[Очистка, агрегация и соединения]
-        features[10 признаков на абонента за период до среза]
-        label[Метка churn по CDR за 14 дней после среза]
-        cdr --> clean
-        tickets --> clean
-        telemetry --> clean
-        clean --> features
-        cdr --> label
+    subgraph source ["Источники TDG за 2025 год"]
+        cdr["CDR"]
+        tickets["Обращения"]
+        telemetry["Телеметрия"]
+        truth["churn_truth.csv · дата ухода"]
     end
-    parquet[("data/modeling_dataset.parquet")]
-    features --> parquet
-    label --> parquet
-    subgraph cli ["Практика 6.1 · запуск train.py"]
-        read[Чтение и проверка Parquet]
-        split[Train / validation из раннего среза, test из позднего]
-        fit[Обучение Random Forest и XGBoost на train]
-        select[Пороги по F1 и выбор модели по ROC-AUC на validation]
-        test[Итоговая оценка на test]
-        metrics["artifacts/metrics.json · метрики и пороги"]
-        outputs["artifacts/runs/хеш/ · модель и CSV со скорами"]
-        read --> split --> fit --> select --> test
-        test --> outputs --> metrics
+    subgraph prep ["Подготовка витрины · DuckDB"]
+        features["Очистка и десять признаков за 30 дней до T"]
+        label["Метка по дате ухода в следующие 30 дней"]
     end
-    parquet --> read
+    cdr --> features
+    tickets --> features
+    telemetry --> features
+    truth --> label
+    store[("data/features.parquet")]
+    remote[("DVC · Google Drive")]
+    features --> store
+    label --> store
+    store <-->|dvc push / dvc pull| remote
+    subgraph compose ["Docker Compose"]
+        pipeline["pipeline · обучение, validation, поздний test"]
+        db[("db · PostgreSQL")]
+        bi["bi · Grafana"]
+        pipeline --> db --> bi
+    end
+    store --> pipeline
+    pipeline --> files[("artifacts/metrics.json и runs/хеш/ с моделью и CSV")]
 ```
 
-Homework05 демонстрирует расчёт признаков в Spark на отдельном срезе. CDR дают признаки активности и потребления услуг, tickets — обращения по качеству связи, telemetry — среднюю долю ошибок узлов. CLI читает готовую витрину Homework07 со срезами 15 ноября и 1 декабря 2025 года.
+Признаки рассчитываются до даты среза. Дата ухода используется при отборе абонентов в группе риска и построении метки. Train и validation относятся к раннему срезу, test — к более позднему. BI читает одну согласованную выгрузку метрик и скоров из PostgreSQL.

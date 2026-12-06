@@ -222,7 +222,9 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Keep the synthetic modeling dataset and ignore other local inputs
-/data/*
+# DVC discovers pointers by walking the data directory
+/data/*.parquet
 !/data/modeling_dataset.parquet
+/data/*.zip
+/data/.features-*/
 /artifacts/

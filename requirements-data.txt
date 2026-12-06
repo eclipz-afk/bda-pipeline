@@ -1,0 +1,4 @@
+dvc==3.67.1
+dvc-gdrive==3.0.1
+duckdb==2.0.1
+zipfile64==0.1.0

@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -11,24 +12,37 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
-from sklearn.metrics import confusion_matrix, f1_score, precision_recall_curve, roc_auc_score
+from sklearn.metrics import (
+    average_precision_score,
+    brier_score_loss,
+    confusion_matrix,
+    f1_score,
+    precision_recall_curve,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 from sklearn.pipeline import Pipeline, make_pipeline
 from xgboost import XGBClassifier
 
-from dataset import FEATURE_COLUMNS, TARGET_COLUMN, load_dataset, prepare_splits
+from dataset import FEATURE_COLUMNS, TARGET_COLUMN, check_target_window, load_dataset, prepare_splits
 
 
 logger = logging.getLogger(__name__)
 
 
+def model_parameters(config: dict, name: str) -> dict:
+    defaults = {"random_state": config["seed"], "n_jobs": config["model_threads"]}
+    return defaults | config[name]
+
+
 def train_models(config: dict, train_df: pd.DataFrame) -> dict[str, Pipeline | XGBClassifier]:
-    common_parameters = {"random_state": config["seed"], "n_jobs": config["model_threads"]}
     models = {
         "random_forest": make_pipeline(
             SimpleImputer(strategy="median", keep_empty_features=True),
-            RandomForestClassifier(**config["random_forest"], **common_parameters),
+            RandomForestClassifier(**model_parameters(config, "random_forest")),
         ),
-        "xgboost": XGBClassifier(**config["xgboost"], **common_parameters),
+        "xgboost": XGBClassifier(**model_parameters(config, "xgboost")),
     }
     features = train_df[FEATURE_COLUMNS]
     labels = train_df[TARGET_COLUMN]
@@ -58,7 +72,12 @@ def evaluate(labels: pd.Series, scores: np.ndarray, threshold: float) -> dict:
     tn, fp, fn, tp = confusion_matrix(labels, predictions, labels=[0, 1]).ravel()
     return {
         "roc_auc": float(roc_auc_score(labels, scores)),
+        "average_precision": float(average_precision_score(labels, scores)),
+        "positive_rate": float(labels.mean()),
         "f1": float(f1_score(labels, predictions, zero_division=0)),
+        "precision": float(precision_score(labels, predictions, zero_division=0)),
+        "recall": float(recall_score(labels, predictions, zero_division=0)),
+        "brier": float(brier_score_loss(labels, scores)),
         "confusion_matrix": {"tn": int(tn), "fp": int(fp), "fn": int(fn), "tp": int(tp)},
     }
 
@@ -70,7 +89,8 @@ def select_model(
     labels = validation_df[TARGET_COLUMN]
     comparisons = {}
     for name, model in models.items():
-        scores = model.predict_proba(features)[:, 1]
+        with joblib.parallel_backend("sequential"):
+            scores = model.predict_proba(features)[:, 1]
         threshold = select_threshold(labels, scores)
         metrics = evaluate(labels, scores, threshold)
         comparisons[name] = {"threshold": threshold, "validation": metrics}
@@ -97,7 +117,8 @@ def evaluate_test(
     labels = test_df[TARGET_COLUMN]
     test_scores_df = test_df[["subscriber_key", "cutoff", TARGET_COLUMN]].copy()
     for name, model in models.items():
-        scores = model.predict_proba(features)[:, 1]
+        with joblib.parallel_backend("sequential"):
+            scores = model.predict_proba(features)[:, 1]
         threshold = comparisons[name]["threshold"]
         metrics = evaluate(labels, scores, threshold)
         comparisons[name]["test"] = metrics
@@ -108,6 +129,17 @@ def evaluate_test(
             test_scores_df["prediction"] = (scores >= threshold).astype(int)
 
     return test_scores_df
+
+
+def evaluate_quality_gate(validation: dict, thresholds: dict) -> dict:
+    ap_lift = validation["average_precision"] / validation["positive_rate"]
+    passed = (
+        validation["roc_auc"] >= thresholds["min_validation_roc_auc"]
+        and ap_lift >= thresholds["min_validation_ap_lift"]
+    )
+    log = logger.info if passed else logger.warning
+    log("Validation quality gate: %s (AP lift %.2f)", "passed" if passed else "failed", ap_lift)
+    return {"passed": passed, "validation_ap_lift": ap_lift, **thresholds}
 
 
 def save_results(output_dir: Path, model_bundle: dict, metrics: dict, test_scores_df: pd.DataFrame) -> None:
@@ -154,6 +186,9 @@ def run(config_path: Path) -> None:
     input_path = config_path.parent / config["input_path"]
     output_dir = config_path.parent / config["output_dir"]
 
+    provenance = check_target_window(input_path, config["target"], config["split"])
+    with input_path.open("rb") as file:
+        input_sha256 = hashlib.file_digest(file, "sha256").hexdigest()
     df = load_dataset(input_path)
     train_df, validation_df, test_df = prepare_splits(df, seed=config["seed"], **config["split"])
     models = train_models(config, train_df)
@@ -166,12 +201,17 @@ def run(config_path: Path) -> None:
         "model_name": selected_model,
         "feature_columns": FEATURE_COLUMNS,
         "threshold": threshold,
+        "target": config["target"],
     }
     metrics = {
         "selected_model": selected_model,
         "selection_metric": "validation_roc_auc",
         "threshold": threshold,
         "seed": config["seed"],
+        "target": config["target"],
+        "input_sha256": input_sha256,
+        "provenance": provenance,
+        "quality_gate": evaluate_quality_gate(comparisons[selected_model]["validation"], config["quality_gate"]),
         "cutoffs": {"train": config["split"]["train_cutoff"], "test": config["split"]["test_cutoff"]},
         "rows": {
             "input": len(df),
@@ -183,9 +223,15 @@ def run(config_path: Path) -> None:
     }
     save_results(output_dir, model_bundle, metrics, test_scores_df)
 
+    database_url = os.environ.get("PIPELINE_DATABASE_URL")
+    if database_url:
+        from warehouse import publish_results
+
+        publish_results(database_url, metrics, test_scores_df)
+
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train and evaluate the 14-day CDR inactivity models")
+    parser = argparse.ArgumentParser(description="Train and evaluate subscriber churn models")
     parser.add_argument("--config", type=Path, default=Path("config.json"), help="Path to the JSON configuration")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

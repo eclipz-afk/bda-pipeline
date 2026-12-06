@@ -1,102 +1,81 @@
-# Риск прекращения активности абонентов по CDR и обращениям в поддержку
+# Прогноз оттока абонентов на 30 дней
 
-Итоговый проект по Big Data для практики 6.1. Пайплайн обучает Random Forest и XGBoost на готовой витрине абонентов, выбирает модель и порог по validation и оценивает результат на более позднем срезе.
+Учебный проект для кейса «Ростелеком». Пайплайн оценивает риск ухода абонента по истории CDR, обращениям в поддержку и телеметрии. Обучение и проверка выполнены на синтетических данных TDG уровня SM.
 
-## Что предсказывает модель
+Метка `churn` равна 1, если дата ухода из `reference/churn_truth.csv` попадает в интервал `[T, T + 30 дней)`. На дату `T` абонент ещё не ушёл и имеет CDR за предыдущие 30 дней. Дата ухода и постфактум-поле `retention_contact` исключены из признаков.
 
-Метка `churn` равна `1`, если у абонента, активного в предыдущие 30 дней, отсутствуют CDR-события в следующие **14 дней**. Это прокси оттока из Homework07. Бизнес-горизонт курса составляет 30 дней. Переход на него требует новых меток, проверки полноты будущего окна и повторной оценки.
+> [!IMPORTANT]
+> Homework07 использовал прокси-метку 14 дней без CDR. Это другой горизонт и другая целевая переменная по сравнению с 30-дневной задачей курса. Исходные 14 дней сохранены в `config.homework07.json` для воспроизведения практики 6.1 и сверки с ноутбуком. Конфигурация по умолчанию использует датированный уход за 30 дней.
 
-## Установка и запуск
+## Запуск
 
-Нужен Python 3.12. Готовый синтетический датасет лежит в `data/modeling_dataset.parquet` и используется при запуске по умолчанию.
-
-PowerShell
-
-```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe train.py --config config.json
-```
-
-Linux и macOS
+Установите Python 3.12 и зависимости. Для скачивания витрины нужен доступ к Google Drive remote из `.dvc/config`.
 
 ```bash
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python train.py --config config.json
+python -m pip install -r requirements.txt -r requirements-data.txt
+dvc pull
+python train.py --config config.json
 ```
 
-В `config.json` заданы пути, даты срезов, доля validation, seed и параметры моделей. Относительные пути отсчитываются от расположения конфига.
+DVC хранит версию `data/features.parquet`, а Git — указатель `data/features.parquet.dvc`, код, конфиги и описание проверки. Для обновления витрины из исходного архива используйте `python prepare_features.py --archive /path/to/generated_data.zip`, затем `dvc add data/features.parquet` и `dvc push`. Локальные настройки OAuth задаются через `dvc remote modify --local`. [Авторизация DVC в Google Drive](https://dvc.org/doc/user-guide/data-management/remote-storage/google-drive)
 
-### Docker
+### Docker Compose
 
-Команды для PowerShell из корня проекта.
+После загрузки витрины запустите три сервиса.
+
+```bash
+docker compose up --build
+```
+
+`pipeline` записывает файлы и публикует метрики и скоры в PostgreSQL. `bi` запускает Grafana после успешного завершения обучения. Дашборд доступен на [localhost:3000](http://localhost:3000/d/churn-30d). PostgreSQL хранит данные в томе Compose.
+
+После первого запуска выполните повтор из другого окна PowerShell. Команды проверяют, что используется тот же каталог артефактов.
 
 ```powershell
-docker build -t bda-churn:practice-6.1 .
-New-Item -ItemType Directory -Force artifacts | Out-Null
-docker run --rm `
-  --mount "type=bind,source=$($PWD.Path)/data,target=/app/data,readonly" `
-  --mount "type=bind,source=$($PWD.Path)/artifacts,target=/app/artifacts" `
-  bda-churn:practice-6.1 --config config.json
+$before = (Get-Content artifacts/metrics.json -Raw | ConvertFrom-Json).artifacts.model
+docker compose run --rm pipeline
+if ($LASTEXITCODE -ne 0) { throw "Pipeline failed" }
+$after = (Get-Content artifacts/metrics.json -Raw | ConvertFrom-Json).artifacts.model
+if ($before -ne $after) { throw "Artifact directory changed" }
+$after
 ```
 
-## Входная витрина
+### CI
 
-[Входной Parquet](data/modeling_dataset.parquet) содержит 188 425 строк, по одной на абонента. В Homework05 при очистке CDR в Spark удалили повторы и отфильтровали дефектные записи. После соединения с агрегатами обращений и телеметрии сохранились все 9 227 082 очищенные записи CDR. Из этих источников сформировали десять типов признаков на абонента.
+```bash
+python -m pip install -r requirements-test.txt
+python -m pytest -q
+docker compose config --quiet
+docker build -t bda-churn:ci .
+```
 
-В эксперименте Homework03 salting для десяти самых частых ключей сократил медиану времени агрегации с 0,1106 до 0,0828 с на Spark `local[2]`. Счётчики по абонентам совпали.
+GitHub Actions выполняет эти проверки на каждом push и pull request. Тесты строят маленькую синтетическую витрину и работают без доступа к Drive.
 
-| Признак | Смысл | Тип Parquet |
-|---|---|---|
-| `events_count_30d` | Число CDR-событий за 30 дней | `int64` |
-| `active_days_30d` | Число дней с CDR за 30 дней | `int64` |
-| `recency_days` | Дни с последнего CDR-события | `int32` |
-| `traffic_gib_30d` | Объём передачи данных в GiB | `double` |
-| `voice_minutes_30d` | Минуты голосовых вызовов | `double` |
-| `charge_sum_30d` | Сумма начислений по CDR | `double` |
-| `tickets_count_30d` | Число уникальных обращений | `int64` |
-| `quality_tickets_share_30d` | Доля обращений по качеству связи | `double` |
-| `traffic_change_ratio_30d` | Относительное изменение трафика между половинами окна | `double` |
-| `node_error_rate_mean_30d` | Средняя доля ошибок узлов по доступной телеметрии | `double` |
+## Данные и оценка
 
-`subscriber_key` (`string`) идентифицирует абонента, `sample` (`string`) задаёт ранний или поздний срез, `cutoff` (`date32`) хранит дату среза, `churn` (`int32`) хранит бинарную метку. Модель получает только десять столбцов из таблицы. Будущие CDR использованы при подготовке метки.
+CDR агрегируются по абоненту. Обращения добавляют число тикетов и долю тем о качестве связи, а телеметрия — среднюю долю ошибок узлов. Признаки рассчитываются на `[T − 30 дней, T)`. Для CDR проверяется время поступления, в обращениях используется время создания. У обращений и телеметрии нет отдельного поля времени поступления.
 
-Перед разбиением оба среза сортируются по `subscriber_key`. Ранний `sample=train` от 2025-11-15 делится стратифицированно по метке с `seed=143`. Поздний `sample=test` от 2025-12-01 сохраняется целиком. Абоненты между выборками не пересекаются.
+Train и validation получены стратифицированным разбиением 80/20 внутри среза **31 октября 2025 года**. Test отложен на **30 ноября 2025 года**. Когорты по ключам абонентов не пересекаются. Оба окна меток покрыты исходными данными и не пересекаются.
 
-| Выборка | Срез | Строк |
-|---|---|---:|
-| Train | 2025-11-15 | 120 913 |
-| Validation | 2025-11-15 | 30 229 |
-| Test | 2025-12-01 | 37 283 |
+В `config.json` заданы пути, срезы, seed и параметры моделей. `seed` и `model_threads` задают общие значения по умолчанию. Явные `random_state` и `n_jobs` в разделе конкретной модели имеют приоритет. Пороги определяются по F1 на validation, модель — по ROC-AUC там же.
 
-Random Forest заполняет пропуски медианами, рассчитанными на train. XGBoost обрабатывает пропуски внутри модели. Оба кандидата обучаются на train. Для каждого порог выбирается по максимуму F1 на validation. Победителя определяет ROC-AUC на validation. На test рассчитываются ROC-AUC и F1 с уже выбранными порогами.
+## Результаты
 
-## Результаты запуска
+Проверенный запуск в Docker использует 614 185 строк. Train содержит 246 759 абонентов, validation — 61 690, test — 305 736. На test ушли 3 556 абонентов (1,16%).
 
-Метрики проверенного запуска в Docker на `modeling_dataset.parquet`. В тестовой выборке 37 283 абонента.
+| Модель | ROC-AUC test | AP test | Precision test | Recall test | F1 test |
+|---|---:|---:|---:|---:|---:|
+| **XGBoost** | **0,68425** | **0,10282** | 0,16418 | **0,25112** | **0,19855** |
+| Random Forest | 0,67697 | 0,10051 | **0,20200** | 0,18166 | 0,19129 |
 
-| Модель | ROC-AUC validation | Порог | ROC-AUC test | F1 test |
-|---|---:|---:|---:|---:|
-| **XGBoost** | **0,76851** | 0,21558 | **0,76412** | 0,46062 |
-| Random Forest | 0,76551 | 0,20064 | 0,76078 | **0,46715** |
+XGBoost выбран по ROC-AUC на validation (0,62894) с порогом 0,04506. Он нашёл 893 из 3 556 случаев ухода на test. Низкий recall ограничивает применение модели для удержания.
 
-Для сохранения выбран XGBoost по ROC-AUC на validation. У Random Forest выше F1 на test.
+Quality gate пройден. Он требует ROC-AUC ≥ 0,60 и AP ≥ 1,05 × долю оттока на validation. Для диагностики отслеживаем ROC-AUC, AP, precision, recall и Brier. Сигнал для расследования — провал gate, recall ниже 0,60 или ухудшение Brier относительно прогноза постоянной базовой частоты. Эти сигналы оцениваются на срезах с уже созревшими метками.
 
-### Артефакты
-
-| Файл | Содержимое |
+| Артефакт | Содержимое |
 |---|---|
-| `artifacts/metrics.json` | Победитель, его порог, размеры выборок, метрики и матрицы ошибок обеих моделей, пути к файлам запуска |
-| `artifacts/runs/<hash>/model.joblib` | Выбранная модель, порядок признаков и порог. Для Random Forest здесь же сохранён обученный `SimpleImputer` |
-| `artifacts/runs/<hash>/test_scores.csv` | Одна строка на тестового абонента. Столбцы `subscriber_key`, `cutoff`, `churn`, `score`, `prediction` |
+| `artifacts/metrics.json` | Метрики, порог, quality gate, хеш входа и ссылки на файлы запуска |
+| `artifacts/runs/<hash>/model.joblib` | Модель, обученные преобразования, признаки и порог |
+| `artifacts/runs/<hash>/test_scores.csv` | Фактический отток, скор и прогноз по каждому абоненту на test |
 
-Повторный запуск обновляет `metrics.json` и переиспользует каталог с теми же артефактами. Путь к актуальной таблице скоров указан в `artifacts.test_scores` внутри JSON. Скоры служат для ранжирования риска, их калибровка не проверялась.
-
-```powershell
-$metrics = Get-Content artifacts/metrics.json -Raw | ConvertFrom-Json
-$metrics | ConvertTo-Json -Depth 7
-Get-Content (Join-Path artifacts $metrics.artifacts.test_scores) -TotalCount 6
-```
-
-[Схема архитектуры](architecture.md)
+[Схема архитектуры](architecture.md) · [Презентация, 6 слайдов](defense.pptx)

@@ -1,0 +1,45 @@
+{
+  "uid": "churn-30d",
+  "title": "Отток абонентов за 30 дней",
+  "schemaVersion": 41,
+  "editable": false,
+  "time": {"from": "now-24h", "to": "now"},
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Качество на тестовом срезе",
+      "gridPos": {"x": 0, "y": 0, "w": 24, "h": 7},
+      "datasource": {"type": "postgres", "uid": "churn-pg"},
+      "targets": [{"refId": "A", "format": "table", "rawQuery": true,
+        "rawSql": "SELECT model AS \"Модель\", selected AS \"Выбрана\", round(roc_auc::numeric, 4) AS \"ROC-AUC\", round(average_precision::numeric, 4) AS \"AP\", round(precision::numeric, 4) AS \"Precision\", round(recall::numeric, 4) AS \"Recall\", round(f1::numeric, 4) AS \"F1\", round(threshold::numeric, 4) AS \"Порог\", CASE WHEN gate_passed THEN 'Pass' ELSE 'Fail' END AS \"Validation gate\" FROM model_metrics WHERE split = 'test' ORDER BY selected DESC, model"}]
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Тестовая когорта",
+      "gridPos": {"x": 0, "y": 7, "w": 24, "h": 5},
+      "datasource": {"type": "postgres", "uid": "churn-pg"},
+      "targets": [{"refId": "A", "format": "table", "rawQuery": true,
+        "rawSql": "SELECT cutoff::text AS \"Срез\", count(*) AS \"Абоненты\", sum(churn) AS \"Фактический отток\", sum(prediction) AS \"Сигналы модели\" FROM test_scores GROUP BY cutoff"}]
+    },
+    {
+      "id": 3,
+      "type": "barchart",
+      "title": "Распределение скоров на тесте",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 10},
+      "datasource": {"type": "postgres", "uid": "churn-pg"},
+      "targets": [{"refId": "A", "format": "table", "rawQuery": true,
+        "rawSql": "SELECT (bin / 10.0)::numeric(2,1)::text AS \"От\", count(*) AS \"Абоненты\" FROM (SELECT least(floor(score * 10), 9) AS bin FROM test_scores) scores GROUP BY bin ORDER BY bin"}]
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Десять наибольших скоров",
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 10},
+      "datasource": {"type": "postgres", "uid": "churn-pg"},
+      "targets": [{"refId": "A", "format": "table", "rawQuery": true,
+        "rawSql": "SELECT subscriber_key AS \"Абонент\", round(score::numeric, 4) AS \"Скор\", churn AS \"Отток\", prediction AS \"Сигнал\" FROM test_scores ORDER BY score DESC, subscriber_key LIMIT 10"}]
+    }
+  ]
+}
